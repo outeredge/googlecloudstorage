@@ -9,41 +9,42 @@ $script = <<<JS
     var cdnUrl   = '{$cdnUrl}';
     var mediaUrl = '{$mediaUrl}';
 
-    var replacedImages = [];
+    const toMediaUrl = (url) => url.startsWith(cdnUrl) && !new URL(url).searchParams.has('imgstore')
+        ? mediaUrl + url.slice(cdnUrl.length).split(/[?#]/)[0] + '?imgstore={$storeCode}'
+        : url;
+
+    const fallbackImage = (image) => {
+        const failedUrl = image.currentSrc || image.src;
+        if (!failedUrl || toMediaUrl(failedUrl) === failedUrl) return;
+
+        const rewriteSrcset = (element) => {
+            if (!element.srcset) return;
+            const srcset = element.srcset.replace(/(^|,\s*)([^\s,]+)/g, (match, separator, url) => {
+                return separator + toMediaUrl(url);
+            });
+            if (srcset !== element.srcset) element.srcset = srcset;
+        };
+
+        image.closest('picture')?.querySelectorAll('source').forEach(rewriteSrcset);
+        rewriteSrcset(image);
+        if (image.src) {
+            const src = toMediaUrl(image.src);
+            if (src !== image.src) image.src = src;
+        }
+    };
 
     window.addEventListener('error', (event) => {
-        if (event.target.tagName?.toLowerCase() !== 'img') return;
-        const url = event.target.src.split('?')[0];
-        if (replacedImages.includes(url)) return;
-        replacedImages.push(url);
-
-        event.target.src = url.replace(cdnUrl, mediaUrl) + '?imgstore={$storeCode}';
-
-        if (event.target.srcset) {
-            const srcsetUrls = event.target.srcset.split(',').map(src => src.trim());
-            srcsetUrls.forEach((src, index) => {
-                const srcUrl = src.split(' ')[0]
-                if (srcUrl.includes('?imgstore=')) return;
-                replacedImages.push(srcUrl);
-                srcsetUrls[index] = srcUrl.replace(cdnUrl, mediaUrl) + '?imgstore={$storeCode}' + ' ' + src.split(' ')[1];
-            });
-            event.target.srcset = srcsetUrls.join(', ');
-        }
-
-        if(event.target.offsetParent?.tagName?.toLowerCase() == 'picture') {
-            const sources = event.target.offsetParent.querySelectorAll('source');
-            sources.forEach(function(source) {
-                let url = source.srcset.split('?')[0];
-                if (replacedImages.includes(url)) return;
-                replacedImages.push(url);
-                source.srcset = url.replace(cdnUrl, mediaUrl) + '?imgstore={$storeCode}';
-            });
-        }
+        if (event.target instanceof HTMLImageElement) fallbackImage(event.target);
     }, {
         capture: true,
         once: false,
         passive: true
     });
+
+    // Themes can render this script after an image has already failed.
+    for (const image of document.images) {
+        if (image.complete && image.naturalWidth === 0) fallbackImage(image);
+    }
 
     // Check if Breeze is loaded by using its custom event or a flag
     var isBreezeActive = false;
